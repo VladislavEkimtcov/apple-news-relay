@@ -449,6 +449,42 @@ class ServiceTest(unittest.TestCase):
         self.assertEqual(ids, [aid(9), aid(11), aid(3), aid(1)], "Today's first, then earlier ones; sponsored dropped")
         self.assertEqual(data["today_count"], 2)
 
+    def test_sparse_refresh_keeps_sections_and_earlier_stories_across_days(self):
+        import os
+        self.deep_setup()
+        # A scrolled feed without politics-headlines drops it; remove today-feed-db to simulate News purging cursors.
+        os.remove(self.news.paths.today_feed_db)
+        self.news.write_feed([{"kindId": "TOP_STORIES:DEFAULT", "items": [aid(3), aid(1), aid(7)]},
+                              {"kindId": "EXTERNAL:TOPIC", "kind": "topic", "tagId": TECH, "items": [aid(2)]},
+                              {"kindId": "EXTERNAL:CHANNEL", "kind": "channel", "tagId": CH2, "items": [aid(3)]}],
+                             cursor="CURSOR-FULL", created=NOW + 600)
+        self.harvester.run_once()
+        _, body, _ = self.get("/v1/sections")
+        self.assertEqual([s["id"] for s in body["data"]], ["top-stories", "topic-gadgets", "channel-another-paper"])
+
+        # News purges older cursors from today-feed-db and writes a sparse Top Stories-only cursor 50h later
+        # (past both CARRY_OVER=36h and EARLIER_WINDOW=24h, within DEEP_FALLBACK=7d).
+        later = NOW + 50 * 3600
+        self.store.clock = lambda: later
+        os.remove(self.news.paths.today_feed_db)
+        self.news.write_feed([{"kindId": "TOP_STORIES:DEFAULT", "items": [aid(9)]}],
+                             cursor="CURSOR-SPARSE", created=later)
+        self.harvester.run_once()
+        _, body, _ = self.get("/v1/sections")
+        self.assertEqual([s["id"] for s in body["data"]], ["top-stories", "topic-gadgets", "channel-another-paper"])
+        ids, _ = self.deep_ids("top-stories")
+        self.assertEqual(ids, [aid(9), aid(3), aid(1)], "earlier Top Stories stay through a 50h gap")
+
+        # After DEEP_FALLBACK (7d), stale carried-over sections expire.
+        ancient = NOW + 8 * 86400
+        self.store.clock = lambda: ancient
+        os.remove(self.news.paths.today_feed_db)
+        self.news.write_feed([{"kindId": "TOP_STORIES:DEFAULT", "items": [aid(11)]}],
+                             cursor="CURSOR-ANCIENT", created=ancient)
+        self.harvester.run_once()
+        _, body, _ = self.get("/v1/sections")
+        self.assertEqual([s["id"] for s in body["data"]], ["top-stories"])
+
     def test_section_pages_walk_everything_once(self):
         self.deep_setup()
         seen, url = [], "/v1/sections/topic-gadgets/articles?limit=3"

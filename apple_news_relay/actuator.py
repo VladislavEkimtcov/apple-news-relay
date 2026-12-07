@@ -61,13 +61,14 @@ const news = Application("System Events").processes.byName("News");
 let win = null;
 for (let i = 0; i < 24 && win === null; i++) {  // News swaps its window while opening some pages
   try { win = news.windows[0]; win.name(); }
-  catch (x) { if (/-1719|-25211|assistive/i.test(String(x))) throw x; win = null; delay(0.5); }
+  catch (x) { if (/assistive|-25211/i.test(String(x))) throw x; win = null; delay(0.5); }
 }
 if (win === null) throw new Error("News has no window");
 """
 
-# Accessibility refused: retrying or waiting won't help, so these fail at once.
-ASSISTIVE = re.compile(r"-1719|-25211|assistive access", re.I)
+# Accessibility refused: retrying or waiting won't help, so these fail at once (avoid matching
+# Apple Event "Invalid index. (-1719)" when News has no window on this Space).
+ASSISTIVE = re.compile(r"-25211|assistive|^(?!.*invalid index).*-1719", re.I | re.S)
 
 # Page News's feed. __ARGS__ is {"pages", "pause", "path": [[cls, idx], ...] | null, "dir", "force"};
 # prints {n, via: cache|scan|card|none, path, find_ms, total_ms, scanned, elements}. The page's own
@@ -81,7 +82,7 @@ const news = Application("System Events").processes.byName("News");
 let win = null;
 for (let i = 0; i < 24 && win === null; i++) {  // News swaps its window while opening some pages
   try { win = news.windows[0]; win.name(); }
-  catch (x) { if (/-1719|-25211|assistive/i.test(String(x))) throw x; win = null; delay(0.5); }  // no access: say so now
+  catch (x) { if (/assistive|-25211/i.test(String(x))) throw x; win = null; delay(0.5); }  // no access: say so now
 }
 if (win === null) throw new Error("News has no window");
 // Paths are [[class, index], ...] from the window down, read off `entire contents` (one Apple Event
@@ -170,7 +171,7 @@ const news = Application("System Events").processes.byName("News");
 let win = null;
 for (let i = 0; i < 24 && win === null; i++) {  // News swaps its window while opening some pages
   try { win = news.windows[0]; win.name(); }
-  catch (x) { if (/-1719|-25211|assistive/i.test(String(x))) throw x; win = null; delay(0.5); }  // no access: say so now
+  catch (x) { if (/assistive|-25211/i.test(String(x))) throw x; win = null; delay(0.5); }  // no access: say so now
 }
 if (win === null) throw new Error("News has no window");
 // Paths are [[class, index], ...] from the window down, read off `entire contents` (one Apple Event
@@ -320,7 +321,10 @@ class NewsApp:
     def _cmd(self, args: List[str], timeout: float = 60) -> str:
         proc = self._run(args, capture_output=True, text=True, timeout=timeout)
         if proc.returncode != 0:
-            raise ActuatorError((proc.stderr or proc.stdout or "command failed").strip()[:300])
+            msg = (proc.stderr or proc.stdout or "command failed").strip()[:300]
+            if ASSISTIVE.search(msg):
+                raise ActuatorError("Mac Accessibility permission needed (-1719): allow python3 in System Settings and restart the relay")
+            raise ActuatorError(msg)
         return (proc.stdout or "").strip()
 
     def _jxa_json(self, template: str, args: dict, timeout: float) -> dict:

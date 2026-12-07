@@ -25,7 +25,8 @@ SCHEMA_VERSION = 2
 
 #: Section depth (see compose_sections): stories from a topic's or channel's feed published in the
 #: last DEEP_WINDOW, at least DEEP_MIN when the feed has them within DEEP_FALLBACK; sections with no
-#: feed keep up to EARLIER_MAX stories they carried in the last EARLIER_WINDOW.
+#: feed keep up to EARLIER_MAX stories they carried in the last EARLIER_WINDOW (at least DEEP_MIN
+#: from DEEP_FALLBACK).
 DEEP_WINDOW = 48 * 3600.0
 DEEP_FALLBACK = 7 * 86400.0
 DEEP_MIN = 10
@@ -447,11 +448,21 @@ class Store:
 
     def update_sections(self, sections: List[Section], now: Optional[float] = None) -> bool:
         """Record the current Today feed and extend placement history. Returns whether the
-        sections (titles, order or stories) changed; placement history alone doesn't count."""
-        now = now or time.time()
+        sections (titles, order or stories) changed; placement history alone doesn't count.
+
+        When News writes a sparse unscrolled feed (only Top Stories / top fixed slots) and has
+        pruned older cursors from its own DB, keep recently-seen current sections after it so the
+        feed doesn't collapse to Top Stories alone."""
+        now = now or self.clock()
+        non_promo = [s for s in sections if not s.promotional]
+        scrolled = any(s.group_type in ("topic", "channel", "magazine", "mySports", "localNews", "missedStories")
+                       or any(k in s.kind for k in ("TOPIC", "CHANNEL", "MAGAZINE")) for s in non_promo)
         with self._lock:
             cur = self._writer.cursor()
             before = self._current_sections(cur)
+            prev_rows = cur.execute(
+                "SELECT slug, promotional, updated_at FROM sections WHERE position IS NOT NULL ORDER BY position"
+            ).fetchall()
             cur.execute("UPDATE sections SET position = NULL")
             seen = set()
             for pos, s in enumerate(sections):
@@ -485,6 +496,14 @@ class Store:
                              best_position = MIN(placements.best_position, excluded.best_position),
                              last_seen = excluded.last_seen""",
                         (slug, article_id, i, now, now))
+            if not scrolled and len(non_promo) <= 4:
+                next_pos = len(sections)
+                cutoff = now - DEEP_FALLBACK
+                for slug, promo, updated_at in prev_rows:
+                    if slug not in seen and not promo and (updated_at or 0) >= cutoff:
+                        cur.execute("UPDATE sections SET position = ? WHERE slug = ?", (next_pos, slug))
+                        seen.add(slug)
+                        next_pos += 1
             after = self._current_sections(cur)
             self._writer.commit()
         return before != after
@@ -604,7 +623,8 @@ class Store:
           ``PER_CLUSTER`` versions of one story;
         * a channel without a feed: the archive's stories from that publisher, the same way;
         * anything else (Top Stories, For You, Trending): stories the section carried in the last
-          ``EARLIER_WINDOW``, at most ``EARLIER_MAX``, most recently carried first.
+          ``EARLIER_WINDOW`` (at least ``DEEP_MIN`` from the last week), at most ``EARLIER_MAX``,
+          most recently carried first.
 
         Only stories the archive has a record for are listed; sponsored stories are left out of the
         deeper part. Returns the slugs whose lists changed."""
@@ -673,14 +693,20 @@ class Store:
             if found:
                 return found
         out: List[Tuple[str, str]] = []
-        for (article_id,) in cur.execute(
-                """SELECT p.article_id FROM placements p JOIN articles a ON a.id = p.article_id
+        earlier_window = now - EARLIER_WINDOW
+        for article_id, last_seen in cur.execute(
+                """SELECT p.article_id, p.last_seen FROM placements p JOIN articles a ON a.id = p.article_id
                    WHERE p.section_slug = ? AND p.last_seen >= ? AND a.sponsored = 0
                    ORDER BY p.last_seen DESC, p.best_position, p.article_id LIMIT ?""",
-                (slug, now - EARLIER_WINDOW, EARLIER_MAX + len(seen))).fetchall():
-            if article_id not in seen and len(out) < EARLIER_MAX:
-                seen.add(article_id)
-                out.append((article_id, "earlier"))
+                (slug, oldest, EARLIER_MAX + len(seen))).fetchall():
+            if article_id in seen:
+                continue
+            if len(out) >= DEEP_MIN and (last_seen or 0) < earlier_window:
+                break
+            if len(out) >= EARLIER_MAX:
+                break
+            seen.add(article_id)
+            out.append((article_id, "earlier"))
         return out
 
     # ----------------------------------------------------------------- jobs
