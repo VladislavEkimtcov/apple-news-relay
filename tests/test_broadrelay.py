@@ -138,6 +138,30 @@ class BroadrelayTest(unittest.TestCase):
             self.assertEqual(br.cmd_eject(args, requester=one_req, runner=fake_run), 0)
         self.assertEqual(calls, [(["sync"], None), (["diskutil", "eject", "/Volumes/CARD"], "/")])
 
+    def test_progress_formatting_and_renderer(self):
+        indet = br.format_progress({"phase": "refresh_today", "message": "Refreshing Today in News"}, 12.0, spinner_idx=1)
+        self.assertEqual(indet, "/ Refreshing Today in News  0:12")
+        det = br.format_progress({"phase": "images", "message": "Syncing images", "done": 10, "total": 40}, 65.0)
+        self.assertEqual(det, "[######------------------]  25%  10/40  Syncing images  1:05")
+        trunc = br.format_progress({"phase": "images", "message": "x" * 120, "done": 1, "total": 2}, 1.0, width=40)
+        self.assertLessEqual(len(trunc), 39)
+        self.assertTrue(trunc.endswith("..."))
+
+        tty_buf = io.StringIO()
+        r_tty = br.ProgressRenderer(stream=tty_buf, isatty=True)
+        r_tty.update({"phase": "images", "message": "Syncing images", "done": 1, "total": 2})
+        r_tty.finish()
+        self.assertIn("\r\x1b[2K", tty_buf.getvalue())
+        self.assertIn("50%", tty_buf.getvalue())
+
+        pipe_buf = io.StringIO()
+        r_pipe = br.ProgressRenderer(stream=pipe_buf, isatty=False)
+        r_pipe.update({"phase": "images", "message": "Syncing images", "done": 1, "total": 4})
+        r_pipe.update({"phase": "images", "message": "Syncing images", "done": 2, "total": 4})
+        r_pipe.update({"phase": "writing", "message": "Writing articles", "done": 0, "total": 2})
+        r_pipe.finish()
+        self.assertEqual(pipe_buf.getvalue(), "  Syncing images...\n  Writing articles...\n")
+
     def test_start_stop_restart(self):
         cmds = []
 

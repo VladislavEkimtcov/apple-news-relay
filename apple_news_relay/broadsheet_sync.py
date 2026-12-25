@@ -81,16 +81,19 @@ class SyncRun:
     finished_at: Optional[float] = None
     results: List[dict] = field(default_factory=list)
     error: Optional[str] = None
+    progress: Optional[Dict[str, Any]] = None
     options: Dict[str, Any] = field(default_factory=dict)
     done: threading.Event = field(default_factory=threading.Event, repr=False)
 
     def to_dict(self) -> dict:
+        prog = self.progress
         return {
             "id": self.id,
             "trigger": self.trigger,
             "state": self.state,
             "started_at": Q.iso(self.started_at),
             "finished_at": Q.iso(self.finished_at),
+            "progress": dict(prog) if prog else None,
             "results": self.results,
             "error": self.error,
         }
@@ -538,11 +541,13 @@ class BroadsheetSyncer:
         max_videos: Optional[int] = None,
         video_seconds: Optional[int] = None,
         min_free_mb: Optional[int] = None,
+        on_progress: Optional[Callable[[Dict[str, Any]], None]] = None,
     ) -> List[dict]:
         """Run one full sync pass synchronously over ``volumes`` (or all detected Broadsheet cards)."""
         target_vols = list(volumes) if volumes is not None else self._discover()
         if not target_vols:
             return []
+        report = on_progress or (lambda info: None)
         now = self._clock()
         with self._lock:
             self._reconcile_locked(target_vols, now)
@@ -556,6 +561,7 @@ class BroadsheetSyncer:
                 allow_new_window=allow_new_window,
                 per_section=self.config.per_section if per_section is None else per_section,
                 max_fetch=self.config.max_fetch if max_fetch is None else max_fetch,
+                on_progress=report,
             )
 
         results: List[dict] = []
@@ -569,6 +575,7 @@ class BroadsheetSyncer:
                 max_videos=self.config.max_videos if max_videos is None else max_videos,
                 video_seconds=self.config.video_seconds if video_seconds is None else video_seconds,
                 min_free_mb=self.config.min_free_mb if min_free_mb is None else min_free_mb,
+                on_progress=report,
             )
             results.append(res)
             self._record_outcome(vol, res, nav_result.get("news_nav") == "skipped_news_in_front")
@@ -656,7 +663,12 @@ class BroadsheetSyncer:
     def _execute_run(self, run: SyncRun):
         run.state = "running"
         run.started_at = self._clock()
+        run.progress = {"phase": "starting", "message": "Starting sync", "done": None, "total": None}
         self.on_event("broadsheet.updated", run.to_dict())
+
+        def on_progress(info: Dict[str, Any]):
+            run.progress = dict(info)
+
         try:
             opts = run.options
             if "volumes" in opts:
@@ -680,15 +692,18 @@ class BroadsheetSyncer:
                 max_videos=opts.get("max_videos"),
                 video_seconds=opts.get("video_seconds"),
                 min_free_mb=opts.get("min_free_mb"),
+                on_progress=on_progress,
             )
             run.results = results
             ok_all = all(r.get("ok") for r in results) if results else False
             run.state = "succeeded" if ok_all else "failed"
+            run.progress = {"phase": "done", "message": "Complete" if ok_all else "Failed", "done": 1, "total": 1}
             if not ok_all:
                 run.error = "; ".join(r.get("error") or "sync failed" for r in results if not r.get("ok"))
         except Exception as e:  # noqa: BLE001
             log.warning("broadsheet: sync run %s failed: %s", run.id, e)
             run.state = "failed"
+            run.progress = {"phase": "done", "message": "Failed", "done": None, "total": None}
             run.error = str(e)[:300]
         finally:
             run.finished_at = self._clock()
@@ -711,6 +726,7 @@ class BroadsheetSyncer:
         allow_new_window: bool,
         per_section: int,
         max_fetch: int,
+        on_progress: Callable[[Dict[str, Any]], None],
     ) -> dict:
         out: Dict[str, Any] = {
             "news_nav": "ok",
@@ -726,6 +742,7 @@ class BroadsheetSyncer:
             return out
 
         # 1. Refresh Today in the background (never pops a new window unless explicitly requested).
+        on_progress({"phase": "refresh_today", "message": "Refreshing Today in News", "done": None, "total": None})
         try:
             job = self.jobs.submit(
                 "refresh_today",
@@ -763,19 +780,23 @@ class BroadsheetSyncer:
                 (self.config.max_tags * 2,),
             ).fetchall()
             tag_ids = [r[0] for r in rows if r[0] and TAG_ID.match(r[0])][: self.config.max_tags]
-            for tid in tag_ids:
+            for ti, tid in enumerate(tag_ids):
                 if self._stop.is_set() or not is_broadsheet_card(lead_vol.mount_point):
                     out["news_nav"] = "interrupted"
                     return out
                 if respect_front and self._news_is_front():
                     out["news_nav"] = "skipped_news_in_front"
                     return out
+                on_progress({"phase": "tags", "message": "Refreshing section feeds",
+                             "done": ti, "total": len(tag_ids)})
                 try:
                     tjob = self.jobs.submit("open_tag", tid, "normal")
                     if tjob.done.wait(timeout=35.0) and tjob.state == "succeeded":
                         out["tags_refreshed"] += 1
                 except Exception as e:  # noqa: BLE001
                     log.debug("broadsheet: open_tag %s skipped: %s", tid, e)
+                on_progress({"phase": "tags", "message": "Refreshing section feeds",
+                             "done": ti + 1, "total": len(tag_ids)})
 
         # 3. Warm missing article bodies in the background (one at a time, yielding to TV readers).
         if max_fetch > 0:
@@ -784,8 +805,11 @@ class BroadsheetSyncer:
                 latest_n=self.config.latest_count, saved_n=self.config.saved_count,
             )
             missing_ids = _prioritize_missing_ids(sections)[:max_fetch]
+            if missing_ids:
+                on_progress({"phase": "bodies", "message": "Fetching article bodies",
+                             "done": 0, "total": len(missing_ids)})
             deadline = time.monotonic() + self.config.fetch_budget_seconds
-            for sid in missing_ids:
+            for bi, sid in enumerate(missing_ids):
                 if self._stop.is_set() or not is_broadsheet_card(lead_vol.mount_point):
                     out["news_nav"] = "interrupted"
                     break
@@ -802,6 +826,8 @@ class BroadsheetSyncer:
                             out["bodies_fetched"] += 1
                 except Exception as e:  # noqa: BLE001
                     log.debug("broadsheet: fetch_article %s skipped: %s", sid, e)
+                on_progress({"phase": "bodies", "message": "Fetching article bodies",
+                             "done": bi + 1, "total": len(missing_ids)})
         return out
 
     def _sync_volume(
@@ -812,8 +838,11 @@ class BroadsheetSyncer:
         max_videos: int,
         video_seconds: int,
         min_free_mb: int,
+        on_progress: Callable[[Dict[str, Any]], None],
     ) -> dict:
         t0 = time.monotonic()
+        vol_label = os.path.basename(vol.mount_point) or vol.mount_point
+        on_progress({"phase": "planning", "message": "Preparing bundle (%s)" % vol_label, "done": None, "total": None})
         if not is_broadsheet_card(vol.mount_point):
             return {"volume": vol.mount_point, "ok": False, "error": "card no longer present"}
         try:
@@ -928,18 +957,25 @@ class BroadsheetSyncer:
             return True
 
         img_ok = 0
+        img_done = 0
         ok_img_rels = set()
         if img_jobs:
+            total_imgs = len(img_jobs)
+            on_progress({"phase": "images", "message": "Syncing images (%s)" % vol_label,
+                         "done": 0, "total": total_imgs})
             with ThreadPoolExecutor(max_workers=max(1, self.config.image_workers)) as pool:
                 futs = {pool.submit(fetch_one_image, it): it[1][0] for it in img_jobs.items()}
                 for fut in as_completed(futs):
                     rel = futs[fut]
+                    img_done += 1
                     try:
                         if fut.result():
                             img_ok += 1
                             ok_img_rels.add(rel)
                     except Exception:
                         pass
+                    on_progress({"phase": "images", "message": "Syncing images (%s)" % vol_label,
+                                 "done": img_done, "total": total_imgs})
 
         for sec in sections:
             for st in sec.get("articles") or []:
@@ -960,7 +996,10 @@ class BroadsheetSyncer:
                         g.pop("local_path", None)
 
         vid_ok = 0
-        for sid, bi, vurl, vrel in vid_jobs:
+        if vid_jobs:
+            on_progress({"phase": "videos", "message": "Transcoding videos (%s)" % vol_label,
+                         "done": 0, "total": len(vid_jobs)})
+        for vi, (sid, bi, vurl, vrel) in enumerate(vid_jobs):
             if self._stop.is_set() or not is_broadsheet_card(vol.mount_point):
                 break
             dst = os.path.join(news_dir, vrel)
@@ -978,15 +1017,23 @@ class BroadsheetSyncer:
                 blocks = ((articles.get(sid) or {}).get("body") or {}).get("blocks") or []
                 if 0 <= bi < len(blocks):
                     blocks[bi]["local_video"] = vrel
+            on_progress({"phase": "videos", "message": "Transcoding videos (%s)" % vol_label,
+                         "done": vi + 1, "total": len(vid_jobs)})
 
         if not is_broadsheet_card(vol.mount_point):
             return {"volume": vol.mount_point, "ok": False, "error": "card removed during sync"}
 
         try:
-            for sid, art in articles.items():
+            total_arts = len(articles)
+            on_progress({"phase": "writing", "message": "Writing articles (%s)" % vol_label,
+                         "done": 0, "total": total_arts})
+            for ai, (sid, art) in enumerate(articles.items()):
                 fname = safe_id(sid) + ".json"
                 keep_articles.add(fname)
                 write_json_atomic(os.path.join(art_dir, fname), art)
+                if (ai + 1) % 5 == 0 or ai + 1 == total_arts:
+                    on_progress({"phase": "writing", "message": "Writing articles (%s)" % vol_label,
+                                 "done": ai + 1, "total": total_arts})
             write_json_atomic(os.path.join(news_dir, "front.json"), {"sections": sections}, fsync=True)
             now_ms = int(self._clock() * 1000)
             manifest = {
@@ -1001,6 +1048,9 @@ class BroadsheetSyncer:
             write_json_atomic(os.path.join(news_dir, "manifest.json"), manifest, fsync=True)
         except OSError as e:
             return {"volume": vol.mount_point, "ok": False, "error": "write failed: %s" % e}
+
+        on_progress({"phase": "pruning", "message": "Cleaning stale files (%s)" % vol_label,
+                     "done": None, "total": None})
 
         pruned = (
             _prune_dir(art_dir, keep_articles, (".json",))

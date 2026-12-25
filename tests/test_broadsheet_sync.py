@@ -215,8 +215,15 @@ class BroadsheetSyncerTest(unittest.TestCase):
                 f.write(b"x" * 600)
 
         syncer = self._make_syncer()
-        results = syncer.sync_once(respect_front=True, allow_new_window=False)
+        phases = []
+        results = syncer.sync_once(respect_front=True, allow_new_window=False,
+                                   on_progress=lambda info: phases.append(info.get("phase")))
         self.assertEqual(len(results), 1)
+        self.assertIn("refresh_today", phases)
+        self.assertIn("bodies", phases)
+        self.assertIn("planning", phases)
+        self.assertIn("writing", phases)
+        self.assertIn("pruning", phases)
         r = results[0]
         self.assertTrue(r["ok"], r)
         self.assertGreaterEqual(r["articles"], 5)

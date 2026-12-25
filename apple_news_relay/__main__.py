@@ -182,6 +182,9 @@ def _relay_request(base: str, method: str, path: str, token: str = None, payload
 
 
 def cmd_sync_broadsheet(args) -> int:
+    from .broadrelay import ProgressRenderer
+
+    renderer = ProgressRenderer(enabled=not args.json)
     if args.standalone:
         store = Store(args.db)
         paths = NewsPaths()
@@ -212,8 +215,10 @@ def cmd_sync_broadsheet(args) -> int:
                 refresh_news=not args.no_refresh,
                 respect_front=args.respect_front,
                 allow_new_window=args.allow_new_window,
+                on_progress=renderer.update,
             )
         finally:
+            renderer.finish()
             jobs.stop()
         if not results:
             print("No G80 apps launcher card with Broadsheet installed is mounted.", file=sys.stderr)
@@ -255,28 +260,38 @@ def cmd_sync_broadsheet(args) -> int:
     run = body.get("data") or {}
     run_id = run.get("id")
     if status == 202 and run_id:
-        if not args.json:
-            print("Broadsheet sync started (%s)..." % run_id, flush=True)
+        renderer.update(run.get("progress") or {"phase": "starting", "message": "Starting sync (%s)" % run_id})
         deadline = time.monotonic() + args.timeout
-        while time.monotonic() < deadline:
-            time.sleep(1.5)
-            try:
-                _, st_body = _relay_request(base, "GET", "/v1/broadsheet", token=token, timeout=15.0)
-            except (urllib.error.URLError, ValueError) as e:
-                print("Lost connection while polling sync: %s" % e, file=sys.stderr)
+        try:
+            while time.monotonic() < deadline:
+                time.sleep(0.4)
+                try:
+                    _, st_body = _relay_request(base, "GET", "/v1/broadsheet", token=token, timeout=15.0)
+                except (urllib.error.URLError, ValueError) as e:
+                    renderer.finish()
+                    print("Lost connection while polling sync: %s" % e, file=sys.stderr)
+                    return 1
+                data = st_body.get("data") or {}
+                active = data.get("active_run")
+                last = data.get("last_run")
+                if last and last.get("id") == run_id and last.get("state") in ("succeeded", "failed"):
+                    run = last
+                    break
+                if active and active.get("id") == run_id:
+                    renderer.update(active.get("progress"))
+                elif active is None and last and last.get("state") in ("succeeded", "failed") and last.get("id") != run_id:
+                    run = last
+                    break
+            else:
+                renderer.finish()
+                print("Timed out waiting for Broadsheet sync %s after %ds." % (run_id, args.timeout), file=sys.stderr)
                 return 1
-            data = st_body.get("data") or {}
-            active = data.get("active_run")
-            last = data.get("last_run")
-            if last and last.get("id") == run_id and last.get("state") in ("succeeded", "failed"):
-                run = last
-                break
-            if active is None and last and last.get("state") in ("succeeded", "failed") and last.get("id") != run_id:
-                run = last
-                break
-        else:
-            print("Timed out waiting for Broadsheet sync %s after %ds." % (run_id, args.timeout), file=sys.stderr)
-            return 1
+        except KeyboardInterrupt:
+            renderer.finish()
+            print("Stopped watching %s; sync continues in the daemon." % run_id, file=sys.stderr)
+            return 130
+        finally:
+            renderer.finish()
     return _print_sync_run(run, args.json)
 
 

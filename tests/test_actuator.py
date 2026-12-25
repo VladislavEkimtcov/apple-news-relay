@@ -118,6 +118,12 @@ class ShowTodayTest(unittest.TestCase):
         with self.assertRaisesRegex(ActuatorError, "no window"):
             a.show_today()
 
+    def test_no_window_stops_early_when_requested(self):
+        a, r = app((1, "Error: News has no window"))
+        with self.assertRaisesRegex(ActuatorError, "no window"):
+            a.show_today(stop_on_no_window=True)
+        self.assertEqual(len(r.calls), 1)
+
     def test_invalid_index_1719_is_not_misclassified_as_accessibility(self):
         a, r = app((1, "execution error: Error: Error: Invalid index. (-1719)"))
         with self.assertRaisesRegex(ActuatorError, "Invalid index"):

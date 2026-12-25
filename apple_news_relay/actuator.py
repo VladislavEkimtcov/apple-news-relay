@@ -388,7 +388,7 @@ class NewsApp:
     def launch(self):
         self._cmd(["open", "-g", "-b", "com.apple.news"], 20)
 
-    def show_today(self, attempts: int = 3):
+    def show_today(self, attempts: int = 3, stop_on_no_window: bool = False):
         """Press "Today" in the sidebar. The tree can be mid-rebuild right after a story opens,
         and the sidebar may be hidden, so look again a few times."""
         for attempt in range(attempts):
@@ -401,7 +401,7 @@ class NewsApp:
                 err: Exception = ActuatorError("Today not found")
             except ActuatorError as e:
                 self._today_path = None
-                if ASSISTIVE.search(str(e)):
+                if ASSISTIVE.search(str(e)) or (stop_on_no_window and "no window" in str(e)):
                     raise
                 err = e
             if attempt == attempts - 1:
@@ -908,7 +908,10 @@ class JobRunner:
             self._sleep(4)
         allow_new_window = bool(job.params.get("allow_new_window", True))
         try:
-            self.app.show_today()
+            if not allow_new_window and type(self.app) is NewsApp:
+                self.app.show_today(stop_on_no_window=True)
+            else:
+                self.app.show_today()
             window = True
         except ActuatorError as e:
             window = False

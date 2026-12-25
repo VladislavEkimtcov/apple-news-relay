@@ -21,12 +21,13 @@ import argparse
 import datetime as dt
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
 import urllib.error
 import urllib.request
-from typing import Any, Callable, Optional, Tuple
+from typing import Any, Callable, Dict, Optional, Tuple
 
 LABEL = "io.github.vladislavekimtcov.apple-news-relay"
 DEFAULT_LOG = os.path.expanduser("~/Library/Logs/apple-news-relay.log")
@@ -113,6 +114,70 @@ def fmt_when(ts: Optional[str], now: Optional[float] = None) -> str:
     if delta < 0:
         return "%s ago" % fmt_duration(-delta)
     return "in %s" % fmt_duration(delta)
+
+
+_SPINNER = "|/-\\"
+
+
+def format_progress(progress: Optional[Dict[str, Any]], elapsed: float, spinner_idx: int = 0,
+                    width: int = 80) -> str:
+    """Format a single-line progress bar or spinner for ``broadrelay refresh``."""
+    info = progress or {}
+    msg = str(info.get("message") or "Starting sync").strip()
+    done = info.get("done")
+    total = info.get("total")
+    m, s = divmod(max(0, int(elapsed)), 60)
+    clock = "%d:%02d" % (m, s)
+    if isinstance(total, int) and total > 0 and isinstance(done, int):
+        clamped = max(0, min(done, total))
+        pct = int(round(100.0 * clamped / total))
+        bar_w = 24
+        filled = int(round(bar_w * clamped / total))
+        bar = "#" * filled + "-" * (bar_w - filled)
+        line = "[%s] %3d%%  %d/%d  %s  %s" % (bar, pct, clamped, total, msg, clock)
+    else:
+        spin = _SPINNER[spinner_idx % len(_SPINNER)]
+        line = "%s %s  %s" % (spin, msg, clock)
+    limit = max(20, width - 1)
+    return line if len(line) <= limit else line[: limit - 3] + "..."
+
+
+class ProgressRenderer:
+    """Single-line updating progress bar on TTYs; phase-change lines when piped."""
+
+    def __init__(self, stream=None, enabled: bool = True, isatty: Optional[bool] = None):
+        self.stream = stream if stream is not None else sys.stdout
+        self.enabled = enabled
+        self.isatty = bool(self.stream.isatty()) if isatty is None else isatty
+        self._start = time.monotonic()
+        self._idx = 0
+        self._last_key: Optional[Tuple[Any, Any]] = None
+        self._dirty = False
+
+    def update(self, progress: Optional[Dict[str, Any]]):
+        if not self.enabled:
+            return
+        if not self.isatty:
+            info = progress or {}
+            key = (info.get("phase"), info.get("message"))
+            if key != self._last_key and info.get("message"):
+                self._last_key = key
+                self.stream.write("  %s...\n" % info["message"])
+                self.stream.flush()
+            return
+        width = shutil.get_terminal_size((80, 20)).columns
+        line = format_progress(progress, time.monotonic() - self._start, self._idx, width=width)
+        self._idx += 1
+        self.stream.write("\r\x1b[2K" + line)
+        self.stream.flush()
+        self._dirty = True
+
+    def finish(self):
+        if not self.enabled or not self._dirty:
+            return
+        self.stream.write("\r\x1b[2K")
+        self.stream.flush()
+        self._dirty = False
 
 
 def print_sync_run(run: dict, as_json: bool) -> int:
