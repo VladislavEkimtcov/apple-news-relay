@@ -80,6 +80,26 @@ class BroadrelayTest(unittest.TestCase):
         self.assertEqual(rc2, 1)
         self.assertIn("unreachable", out2.getvalue())
 
+        def manual_req(base, method, path, token=None, payload=None, timeout=10.0):
+            if path == "/v1/status":
+                return 200, {"status": "ok", "version": "0.3.0", "uptime_seconds": 60,
+                             "news_app": {"running": True}, "account": {"detail": "free"},
+                             "jobs": {"running": 0, "queued": 0, "warming": 0}, "harvester": {"passes": 1}}
+            if path == "/v1/broadsheet":
+                return 200, {"data": {
+                    "enabled": False, "running": False, "poll_seconds": 15, "interval_seconds": 3600,
+                    "active_run": None,
+                    "volumes": [{"mount_point": "/Volumes/CARD", "device": "/dev/disk4s1",
+                                 "free_mb": 500.0, "last_sync_at": None, "next_sync_at": None}],
+                }}
+            return 200, {"articles": 1, "articles_with_body": 1, "channels": 1, "topics": 1}
+
+        out3 = io.StringIO()
+        with redirect_stdout(out3):
+            self.assertEqual(br.cmd_status(args, requester=manual_req, launchd_fn=lambda: {"loaded": True}), 0)
+        self.assertIn("manual (no schedule)", out3.getvalue())
+        self.assertIn("next: manual", out3.getvalue())
+
     def test_today_and_stats(self):
         def fake_req(base, method, path, token=None, payload=None, timeout=30.0):
             if path.startswith("/v1/today/refresh"):

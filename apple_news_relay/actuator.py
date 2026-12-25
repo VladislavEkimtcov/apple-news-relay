@@ -903,9 +903,13 @@ class JobRunner:
         previous = self.app.front_bundle()
         start = time.time()
         total_before = self.store.read().execute("SELECT COUNT(*) FROM articles").fetchone()[0]
+        focus = bool(job.params.get("focus", False))
         if not self.app.is_running():
             self.app.launch()
             self._sleep(4)
+        if focus and previous != "com.apple.news":
+            self.app.activate("com.apple.news")
+            self._sleep(1.0)
         allow_new_window = bool(job.params.get("allow_new_window", True))
         try:
             if not allow_new_window and type(self.app) is NewsApp:

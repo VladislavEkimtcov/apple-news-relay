@@ -57,7 +57,7 @@ class BroadsheetVolume:
 
 @dataclass
 class BroadsheetConfig:
-    enabled: bool = True
+    enabled: bool = False
     poll_interval: float = 15.0
     interval: float = 3600.0
     per_section: int = 15
@@ -499,7 +499,7 @@ class BroadsheetSyncer:
                     "free_mb": free_mb,
                     "last_sync_at": Q.iso(st.get("last_sync_at")),
                     "last_attempt_at": Q.iso(st.get("last_attempt_at")),
-                    "next_sync_at": Q.iso(st.get("next_sync_at")),
+                    "next_sync_at": Q.iso(st.get("next_sync_at")) if self.config.enabled else None,
                     "last_result": st.get("last_result"),
                     "last_error": st.get("last_error"),
                 })
@@ -538,6 +538,7 @@ class BroadsheetSyncer:
         refresh_news: bool = True,
         respect_front: bool = True,
         allow_new_window: bool = False,
+        focus_news: bool = False,
         per_section: Optional[int] = None,
         max_fetch: Optional[int] = None,
         max_videos: Optional[int] = None,
@@ -561,6 +562,7 @@ class BroadsheetSyncer:
                 target_vols[0],
                 respect_front=respect_front,
                 allow_new_window=allow_new_window,
+                focus_news=focus_news,
                 per_section=self.config.per_section if per_section is None else per_section,
                 max_fetch=self.config.max_fetch if max_fetch is None else max_fetch,
                 on_progress=report,
@@ -684,11 +686,13 @@ class BroadsheetSyncer:
                 volumes = self._discover()
                 if not volumes:
                     raise RuntimeError("No G80 apps launcher card with Broadsheet installed is mounted.")
+            focus_news = bool(opts.get("focus_news", run.trigger == "manual"))
             results = self.sync_once(
                 volumes=volumes,
                 refresh_news=bool(opts.get("refresh_news", True)),
                 respect_front=bool(opts.get("respect_front", run.trigger != "manual")),
-                allow_new_window=bool(opts.get("allow_new_window", False)),
+                allow_new_window=bool(opts.get("allow_new_window", focus_news)),
+                focus_news=focus_news,
                 per_section=opts.get("per_section"),
                 max_fetch=opts.get("max_fetch"),
                 max_videos=opts.get("max_videos"),
@@ -726,6 +730,7 @@ class BroadsheetSyncer:
         lead_vol: BroadsheetVolume,
         respect_front: bool,
         allow_new_window: bool,
+        focus_news: bool,
         per_section: int,
         max_fetch: int,
         on_progress: Callable[[Dict[str, Any]], None],
@@ -743,7 +748,7 @@ class BroadsheetSyncer:
             out["news_nav"] = "skipped_news_in_front"
             return out
 
-        # 1. Refresh Today in the background (never pops a new window unless explicitly requested).
+        # 1. Refresh Today (focusing News when requested by manual refresh so macOS exposes the window).
         on_progress({"phase": "refresh_today", "message": "Refreshing Today in News", "done": None, "total": None})
         try:
             job = self.jobs.submit(
@@ -752,6 +757,7 @@ class BroadsheetSyncer:
                 "normal",
                 pages=self.config.today_pages,
                 allow_new_window=allow_new_window,
+                focus=focus_news,
             )
             if job.done.wait(timeout=90.0):
                 if job.state == "succeeded" and isinstance(job.result, dict):

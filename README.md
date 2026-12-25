@@ -183,12 +183,11 @@ the way a publisher shows a lede before its paywall.
 ./launchd/install.sh --undo
 ```
 
-While running, the relay also watches writable local `/Volumes/*` mounts (SD cards and USB sticks,
-skipping SMB/NFS) for a G80 Apps launcher card with Broadsheet installed
-(`g80apps/broadsheet/app.json` and its executable). It populates `<card>/Documents/broadsheet/news/`
-right away when such a card is detected, then refreshes it every hour (`--broadsheet-interval`,
-checking mounts every `--broadsheet-poll` seconds) in the background without popping a new News
-window or interrupting News when it is in front. Pass `--no-broadsheet-sync` to disable.
+`broadrelay` syncs mounted G80 Apps launcher cards with Broadsheet installed
+(`g80apps/broadsheet/app.json` and its executable) into `<card>/Documents/broadsheet/news/` on
+demand. Scheduled background card sync is **off by default** (pass `--broadsheet-auto` to re-enable
+hourly syncing); `broadrelay refresh` briefly focuses News.app to actuate the refresh reliably and
+hands focus back when done (pass `--no-focus` to leave News in the background).
 
 `./launchd/install.sh --persistent` and `--restart` also install the system-wide `broadrelay`
 command into `~/.local/bin/broadrelay` (or run `./launchd/install.sh --cli`):
@@ -196,7 +195,7 @@ command into `~/.local/bin/broadrelay` (or run `./launchd/install.sh --cli`):
 | Command | What |
 |---|---|
 | `broadrelay` / `broadrelay status` | daemon health, News.app, jobs, archive counts, and mounted Broadsheet cards |
-| `broadrelay refresh` | force-refresh mounted G80 Broadsheet card(s) now (`--fast` skips navigating News, `--volume PATH`, `--standalone`) |
+| `broadrelay refresh` | focus News briefly and refresh mounted G80 Broadsheet card(s) with a live progress bar (`--fast` skips News, `--no-focus`, `--volume PATH`, `--standalone`) |
 | `broadrelay cards` | list mounted G80 Broadsheet cards and last/next sync |
 | `broadrelay today` | refresh Apple News Today on the Mac via the relay |
 | `broadrelay stats` | archive statistics and top channels |

@@ -45,7 +45,7 @@ def build(args) -> RelayApp:
     broadsheet = None
     if not getattr(args, "no_broadsheet_sync", False):
         cfg = BroadsheetConfig(
-            enabled=True,
+            enabled=bool(getattr(args, "broadsheet_auto", False)),
             poll_interval=getattr(args, "broadsheet_poll", 15.0),
             interval=getattr(args, "broadsheet_interval", 3600.0),
             per_section=getattr(args, "broadsheet_per_section", 15),
@@ -214,7 +214,8 @@ def cmd_sync_broadsheet(args) -> int:
                 volumes=vols,
                 refresh_news=not args.no_refresh,
                 respect_front=args.respect_front,
-                allow_new_window=args.allow_new_window,
+                focus_news=not args.no_focus,
+                allow_new_window=args.allow_new_window or (not args.no_focus),
                 on_progress=renderer.update,
             )
         finally:
@@ -233,7 +234,8 @@ def cmd_sync_broadsheet(args) -> int:
     payload = {
         "refresh_news": not args.no_refresh,
         "respect_front": args.respect_front,
-        "allow_new_window": args.allow_new_window,
+        "focus_news": not args.no_focus,
+        "allow_new_window": args.allow_new_window or (not args.no_focus),
         "per_section": args.per_section,
         "max_fetch": args.max_fetch,
         "max_videos": args.max_videos,
@@ -362,7 +364,9 @@ def main(argv=None) -> int:
     p.add_argument("--section-window-hours", type=float, default=48.0,
                    help="how far back a section reaches into its topic's or publisher's feed (default 48)")
     p.add_argument("--no-broadsheet-sync", action="store_true",
-                   help="don't watch /Volumes for G80 Broadsheet cards or auto-sync them")
+                   help="disable /v1/broadsheet endpoints completely")
+    p.add_argument("--broadsheet-auto", action="store_true",
+                   help="automatically sync detected G80 Broadsheet cards on a schedule (off by default)")
     p.add_argument("--broadsheet-poll", type=float, default=15.0,
                    help="seconds between checking /Volumes for G80 Broadsheet cards (default 15)")
     p.add_argument("--broadsheet-interval", type=float, default=3600.0,
@@ -386,6 +390,7 @@ def main(argv=None) -> int:
     sb.add_argument("--token", help="bearer token (or set NEWS_RELAY_TOKEN)")
     sb.add_argument("--volume", help="sync only this mounted G80 Broadsheet card path")
     sb.add_argument("--no-refresh", action="store_true", help="skip navigating News; write the current archive")
+    sb.add_argument("--no-focus", action="store_true", help="don't bring News.app to the front while refreshing")
     sb.add_argument("--respect-front", action="store_true", help="skip navigating News if it is frontmost")
     sb.add_argument("--allow-new-window", action="store_true",
                     help="allow opening a News window if none is reachable on this Space")

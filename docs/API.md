@@ -197,15 +197,17 @@ the watching off.
 
 ## Broadsheet G80 card sync
 
-`GET /v1/broadsheet` reports whether automatic card sync is enabled, which G80 Apps launcher cards
-with Broadsheet installed are currently mounted, when each was last synced and next runs, and the
-active or last sync run.
+`GET /v1/broadsheet` reports whether scheduled auto-sync is enabled (`--broadsheet-auto`, off by
+default), which G80 Apps launcher cards with Broadsheet installed are currently mounted, when each
+was last synced (and `next_sync_at` when scheduled), and the active (with live `progress`) or last
+sync run.
 
 `POST /v1/broadsheet/sync` triggers a refresh immediately (`202 Accepted` with `Location: /v1/broadsheet`,
 or `200` when it finishes within `wait=` up to 300 s; `404` when no Broadsheet card is mounted; `503`
 when started with `--no-broadsheet-sync`). Optional JSON body or query fields: `volume`,
-`refresh_news` (default `true`), `respect_front` (default `false`), `allow_new_window` (default
-`false`), `per_section`, `max_fetch`, `max_videos`, `video_seconds`, `min_free_mb`.
+`refresh_news` (default `true`), `focus_news` (default `true`), `respect_front` (default `false`),
+`allow_new_window` (defaults to `focus_news`), `per_section`, `max_fetch`, `max_videos`,
+`video_seconds`, `min_free_mb`.
 
 ## Events
 

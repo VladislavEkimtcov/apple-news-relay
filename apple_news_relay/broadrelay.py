@@ -221,12 +221,13 @@ def _launchd_info(runner: Callable = subprocess.run) -> dict:
     return info
 
 
-def _format_card_block(vol: dict, now: float) -> str:
+def _format_card_block(vol: dict, now: float, scheduled: bool = True) -> str:
     lines = ["  %s (%s)" % (vol.get("mount_point"), vol.get("device") or "local")]
     free = vol.get("free_mb")
     free_str = "%.1f MB free" % free if free is not None else "free space unknown"
+    next_s = fmt_when(vol.get("next_sync_at"), now) if (scheduled or vol.get("next_sync_at")) else "manual"
     lines.append("    last sync: %s  |  next: %s  |  %s"
-                 % (fmt_when(vol.get("last_sync_at"), now), fmt_when(vol.get("next_sync_at"), now), free_str))
+                 % (fmt_when(vol.get("last_sync_at"), now), next_s, free_str))
     lr = vol.get("last_result")
     if isinstance(lr, dict) and lr.get("ok"):
         lines.append(
@@ -295,15 +296,19 @@ def cmd_status(args, requester: Callable = relay_request, launchd_fn: Callable =
                  stats_data.get("channels", 0), stats_data.get("topics", 0)))
 
     print("")
-    if not bs_data or not bs_data.get("enabled"):
-        print("Broadsheet: disabled")
-        return 0
-
     now = time.time()
+    bs_data = bs_data or {}
+    scheduled = bool(bs_data.get("enabled"))
     active = bs_data.get("active_run")
-    state_s = ("syncing (%s, %s)" % (active.get("trigger"), active.get("id"))) if active else "idle"
-    print("Broadsheet: %s  |  poll %ds  |  every %s"
-          % (state_s, int(bs_data.get("poll_seconds") or 0), fmt_duration(bs_data.get("interval_seconds") or 0)))
+    if active:
+        state_s = "syncing (%s, %s)" % (active.get("trigger"), active.get("id"))
+    elif scheduled:
+        state_s = "idle"
+    else:
+        state_s = "manual (no schedule)"
+    sched_s = ("  |  poll %ds  |  every %s" % (int(bs_data.get("poll_seconds") or 0),
+               fmt_duration(bs_data.get("interval_seconds") or 0))) if scheduled else ""
+    print("Broadsheet: %s%s" % (state_s, sched_s))
     if active and isinstance(active.get("progress"), dict):
         started = _parse_iso(active.get("started_at"))
         elapsed = (now - started) if started is not None else 0.0
@@ -313,7 +318,7 @@ def cmd_status(args, requester: Callable = relay_request, launchd_fn: Callable =
         print("  no G80 Broadsheet card mounted")
     else:
         for v in vols:
-            print(_format_card_block(v, now))
+            print(_format_card_block(v, now, scheduled=scheduled))
     return 0
 
 
@@ -337,8 +342,9 @@ def cmd_cards(args, requester: Callable = relay_request) -> int:
         print("No G80 Broadsheet card mounted.")
         return 0
     now = time.time()
+    scheduled = bool(data.get("enabled"))
     for v in vols:
-        print(_format_card_block(v, now))
+        print(_format_card_block(v, now, scheduled=scheduled))
     return 0
 
 
@@ -617,6 +623,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_refresh.add_argument("--volume", help="sync only this mounted G80 Broadsheet card path")
     p_refresh.add_argument("--fast", "--no-refresh", dest="no_refresh", action="store_true",
                            help="skip navigating News; write the current archive immediately")
+    p_refresh.add_argument("--no-focus", action="store_true",
+                           help="don't bring News.app to the front while refreshing")
     p_refresh.add_argument("--respect-front", action="store_true", help="skip navigating News if it is frontmost")
     p_refresh.add_argument("--allow-new-window", action="store_true",
                            help="allow opening a News window if none is reachable on this Space")

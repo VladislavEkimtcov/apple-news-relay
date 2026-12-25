@@ -917,10 +917,12 @@ class RelayApp:
                 raise ApiError(404, "Not found",
                                "No G80 apps launcher card with Broadsheet installed is mounted.",
                                slug="not-found")
+        focus_news = body.get("focus_news", req.bool("focus_news", True))
         opts: Dict[str, Any] = {
             "refresh_news": body.get("refresh_news", req.bool("refresh_news", True)),
             "respect_front": body.get("respect_front", req.bool("respect_front", False)),
-            "allow_new_window": body.get("allow_new_window", req.bool("allow_new_window", False)),
+            "focus_news": focus_news,
+            "allow_new_window": body.get("allow_new_window", req.bool("allow_new_window", bool(focus_news))),
         }
         for key, lo, hi in (("per_section", 1, 60), ("max_fetch", 0, 200), ("max_videos", 0, 20),
                             ("video_seconds", 10, 600), ("min_free_mb", 32, 8192)):

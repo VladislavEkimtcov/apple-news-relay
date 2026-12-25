@@ -72,6 +72,7 @@ class FakeNewsApp(NewsApp):
 
     def activate(self, bundle_id):
         self.calls.append(("activate", bundle_id))
+        self.front = bundle_id
 
     def show_today(self):
         self.calls.append(("show_today",))
@@ -215,6 +216,7 @@ class BroadsheetSyncerTest(unittest.TestCase):
                 f.write(b"x" * 600)
 
         syncer = self._make_syncer()
+        self.assertFalse(BroadsheetConfig().enabled)
         phases = []
         results = syncer.sync_once(respect_front=True, allow_new_window=False,
                                    on_progress=lambda info: phases.append(info.get("phase")))
@@ -336,6 +338,39 @@ class BroadsheetSyncerTest(unittest.TestCase):
         self.assertEqual(r2["images"], 0)
         self.assertEqual(self.downloads, [])
 
+    def test_manual_focus_news_activates_and_restores(self):
+        syncer = self._make_syncer()
+        r = syncer.sync_once(respect_front=False, allow_new_window=True, focus_news=True)[0]
+        self.assertTrue(r["ok"])
+        self.assertEqual(self.fake.calls[0], ("activate", "com.apple.news"))
+        self.assertIn(("show_today",), self.fake.calls)
+        self.assertIn(("check",), self.fake.calls)
+        self.assertIn(("activate", "com.apple.Terminal"), self.fake.calls)
+        self.assertEqual(self.fake.front, "com.apple.Terminal")
+
+    def test_default_manual_mode_does_not_auto_sync(self):
+        syncer = BroadsheetSyncer(
+            self.store,
+            self.jobs,
+            self.news.paths,
+            config=BroadsheetConfig(poll_interval=0.05, interval=0.1, per_section=5, max_fetch=0),
+            discover_fn=lambda: list(self.mounted),
+            downloader=lambda url: FAKE_JPEG,
+            optimizer=lambda raw, max_dim: raw,
+            disk_usage_fn=lambda p: SimpleNamespace(total=2 * 1024**3, used=1024**3, free=1024**3),
+            clock=lambda: self.now,
+        )
+        syncer.start()
+        try:
+            time.sleep(0.25)
+            self.assertIsNone(syncer.status()["last_run"])
+            self.assertIsNone(syncer.status()["volumes"][0]["next_sync_at"])
+            run = syncer.trigger(trigger="manual", refresh_news=False)
+            self.assertTrue(run.done.wait(5.0))
+            self.assertEqual(run.state, "succeeded")
+        finally:
+            syncer.stop()
+
     def test_watcher_initial_sync_schedule_and_replug(self):
         syncer = self._make_syncer(interval=600.0)
         syncer.start()
@@ -422,7 +457,7 @@ class BroadsheetSyncerTest(unittest.TestCase):
 
         args = SimpleNamespace(
             standalone=False, relay="http://127.0.0.1:8787", port=8787, token=None,
-            volume=None, no_refresh=False, respect_front=True, allow_new_window=False,
+            volume=None, no_refresh=False, no_focus=False, respect_front=True, allow_new_window=False,
             per_section=15, max_fetch=40, max_videos=0, video_seconds=90, min_free_mb=128,
             timeout=10, json=False, db=":memory:",
         )
@@ -431,6 +466,7 @@ class BroadsheetSyncerTest(unittest.TestCase):
             rc = cmd_sync_broadsheet(args)
         self.assertEqual(rc, 0)
         self.assertEqual(calls[0][0], "POST")
+        self.assertTrue(calls[0][2]["focus_news"])
         self.assertEqual(calls[1][0], "GET")
         self.assertEqual(_print_sync_run({"state": "failed", "error": "no card"}, False), 1)
 
