@@ -295,6 +295,12 @@ class BroadsheetSyncerTest(unittest.TestCase):
         self.assertIn(("check",), self.fake.calls)
         self.assertIn(("open_tag", TOPIC), self.fake.calls)
         self.assertGreaterEqual(r["tags_refreshed"], 1)
+        # Immediate second sync skips recently-tried tag instead of waiting ~29s again.
+        self.fake.calls.clear()
+        r2 = syncer.sync_once(respect_front=True, allow_new_window=False)[0]
+        self.assertTrue(r2["ok"])
+        self.assertEqual(r2["tags_refreshed"], 0)
+        self.assertNotIn(("open_tag", TOPIC), self.fake.calls)
 
     def test_scroll_no_window_still_succeeds(self):
         self.fake.window_disappears_on_scroll = True

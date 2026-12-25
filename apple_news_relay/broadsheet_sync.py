@@ -40,6 +40,7 @@ MIN_CRITICAL_FREE_BYTES = 32 * 1024 * 1024
 MAX_PASSTHROUGH_JPEG_BYTES = 350_000
 DEFERRED_RETRY_SECONDS = 300.0
 ERROR_RETRY_SECONDS = 300.0
+TAG_FALLBACK_COOLDOWN_SECONDS = 1800.0
 
 
 @dataclass
@@ -65,7 +66,7 @@ class BroadsheetConfig:
     max_fetch: int = 40
     fetch_budget_seconds: float = 90.0
     today_pages: int = 4
-    max_tags: int = 4
+    max_tags: int = 2
     max_videos: int = 0
     video_seconds: int = 90
     min_free_mb: int = 128
@@ -455,6 +456,7 @@ class BroadsheetSyncer:
         self._last_run: Optional[SyncRun] = None
         self._run_seq = 0
         self._entitlement = (0.0, None)
+        self._tag_tried: Dict[str, float] = {}
 
     def entitled(self) -> bool:
         if self.paths is None:
@@ -772,14 +774,19 @@ class BroadsheetSyncer:
             out["news_nav"] = "skipped_news_in_front"
             return out
 
-        # 2. If Today's window wasn't reachable, gently refresh stalest section feeds via open -g.
+        # 2. If Today's window wasn't reachable, gently refresh stalest section feeds via open -g
+        # (with a cooldown so recently-tried tags don't burn ~29s each returning 0 new articles).
         if out["feed_reached"] is False and self.config.max_tags > 0:
+            now = self._clock()
             rows = self.store.read().execute(
                 "SELECT tag_id FROM sections WHERE position IS NOT NULL AND promotional = 0 "
                 "AND tag_id IS NOT NULL ORDER BY updated_at ASC LIMIT ?",
-                (self.config.max_tags * 2,),
+                (self.config.max_tags * 4,),
             ).fetchall()
-            tag_ids = [r[0] for r in rows if r[0] and TAG_ID.match(r[0])][: self.config.max_tags]
+            tag_ids = [
+                r[0] for r in rows
+                if r[0] and TAG_ID.match(r[0]) and now - self._tag_tried.get(r[0], 0.0) >= TAG_FALLBACK_COOLDOWN_SECONDS
+            ][: self.config.max_tags]
             for ti, tid in enumerate(tag_ids):
                 if self._stop.is_set() or not is_broadsheet_card(lead_vol.mount_point):
                     out["news_nav"] = "interrupted"
@@ -789,6 +796,7 @@ class BroadsheetSyncer:
                     return out
                 on_progress({"phase": "tags", "message": "Refreshing section feeds",
                              "done": ti, "total": len(tag_ids)})
+                self._tag_tried[tid] = self._clock()
                 try:
                     tjob = self.jobs.submit("open_tag", tid, "normal")
                     if tjob.done.wait(timeout=35.0) and tjob.state == "succeeded":

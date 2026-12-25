@@ -304,6 +304,10 @@ def cmd_status(args, requester: Callable = relay_request, launchd_fn: Callable =
     state_s = ("syncing (%s, %s)" % (active.get("trigger"), active.get("id"))) if active else "idle"
     print("Broadsheet: %s  |  poll %ds  |  every %s"
           % (state_s, int(bs_data.get("poll_seconds") or 0), fmt_duration(bs_data.get("interval_seconds") or 0)))
+    if active and isinstance(active.get("progress"), dict):
+        started = _parse_iso(active.get("started_at"))
+        elapsed = (now - started) if started is not None else 0.0
+        print("  progress: %s" % format_progress(active["progress"], elapsed))
     vols = bs_data.get("volumes") or []
     if not vols:
         print("  no G80 Broadsheet card mounted")
@@ -621,7 +625,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_refresh.add_argument("--max-videos", type=int, default=0)
     p_refresh.add_argument("--video-seconds", type=int, default=90)
     p_refresh.add_argument("--min-free-mb", type=int, default=128)
-    p_refresh.add_argument("--timeout", type=int, default=300, help="seconds to wait for the daemon sync (default 300)")
+    p_refresh.add_argument("--timeout", type=int, default=600, help="seconds to wait for the daemon sync (default 600)")
     p_refresh.add_argument("--standalone", action="store_true", help="sync directly using --db without a running daemon")
     p_refresh.add_argument("--json", action="store_true", help="print result as JSON")
     p_refresh.set_defaults(func=cmd_refresh)

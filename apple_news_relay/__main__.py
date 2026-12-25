@@ -284,7 +284,8 @@ def cmd_sync_broadsheet(args) -> int:
                     break
             else:
                 renderer.finish()
-                print("Timed out waiting for Broadsheet sync %s after %ds." % (run_id, args.timeout), file=sys.stderr)
+                print("Stopped waiting after %ds; sync %s is still running in the daemon (check: broadrelay status)."
+                      % (args.timeout, run_id), file=sys.stderr)
                 return 1
         except KeyboardInterrupt:
             renderer.finish()
@@ -376,8 +377,8 @@ def main(argv=None) -> int:
                    help="minimum free MB preserved on a Broadsheet card (default 128)")
     p.add_argument("--broadsheet-pages", type=int, default=4,
                    help="Today pages scrolled during Broadsheet background refresh (default 4)")
-    p.add_argument("--broadsheet-max-tags", type=int, default=4,
-                   help="section feeds opened in background when Today window is unreachable (default 4)")
+    p.add_argument("--broadsheet-max-tags", type=int, default=2,
+                   help="section feeds opened in background when Today window is unreachable (default 2)")
     p.set_defaults(func=cmd_serve)
     sb = sub.add_parser("sync-broadsheet", help="force-refresh mounted G80 Broadsheet card(s)")
     sb.add_argument("--relay", help="relay daemon base URL (default: http://127.0.0.1:<port>)")
@@ -393,7 +394,7 @@ def main(argv=None) -> int:
     sb.add_argument("--max-videos", type=int, default=0)
     sb.add_argument("--video-seconds", type=int, default=90)
     sb.add_argument("--min-free-mb", type=int, default=128)
-    sb.add_argument("--timeout", type=int, default=300, help="seconds to wait for the daemon sync (default 300)")
+    sb.add_argument("--timeout", type=int, default=600, help="seconds to wait for the daemon sync (default 600)")
     sb.add_argument("--standalone", action="store_true", help="sync directly using --db without a running daemon")
     sb.add_argument("--json", action="store_true", help="print result as JSON")
     sb.set_defaults(func=cmd_sync_broadsheet)
