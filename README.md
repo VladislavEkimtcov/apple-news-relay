@@ -190,15 +190,22 @@ right away when such a card is detected, then refreshes it every hour (`--broads
 checking mounts every `--broadsheet-poll` seconds) in the background without popping a new News
 window or interrupting News when it is in front. Pass `--no-broadsheet-sync` to disable.
 
-To force a refresh from the terminal:
+`./launchd/install.sh --persistent` and `--restart` also install the system-wide `broadrelay`
+command into `~/.local/bin/broadrelay` (or run `./launchd/install.sh --cli`):
 
-```sh
-python3 -m apple_news_relay sync-broadsheet
-```
+| Command | What |
+|---|---|
+| `broadrelay` / `broadrelay status` | daemon health, News.app, jobs, archive counts, and mounted Broadsheet cards |
+| `broadrelay refresh` | force-refresh mounted G80 Broadsheet card(s) now (`--fast` skips navigating News, `--volume PATH`, `--standalone`) |
+| `broadrelay cards` | list mounted G80 Broadsheet cards and last/next sync |
+| `broadrelay today` | refresh Apple News Today on the Mac via the relay |
+| `broadrelay stats` | archive statistics and top channels |
+| `broadrelay logs` | show or follow `~/Library/Logs/apple-news-relay.log` (`-n`, `-f`, `--grep`) |
+| `broadrelay eject [PATH]` | safely sync and eject a mounted Broadsheet card (refuses while syncing) |
+| `broadrelay start` / `stop` / `restart` | manage the launchd agent |
+| `broadrelay doctor` / `harvest` | check News cache/Accessibility/daemon; run one harvest pass |
 
-`sync-broadsheet` asks the running daemon to refresh now and waits for the summary (pass
-`--no-refresh` to write the current archive without navigating News, `--volume PATH` to target one
-card, or `--standalone` if the daemon isn't running).
+The underlying command `python3 -m apple_news_relay sync-broadsheet` remains available too.
 
 If another relay already has the port (one started in a terminal, say), this one doesn't crash
 or restart over and over: it logs who has the port, waits, and takes over when that one stops.

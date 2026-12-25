@@ -23,6 +23,24 @@ if [[ $PYTHON == /usr/bin/python3 ]]; then
   PYTHON=$("$PYTHON" -c 'import os, subprocess; print(os.path.realpath(subprocess.check_output(["ps", "-o", "comm=", "-p", str(os.getpid())], text=True).strip()))')
 fi
 LOG=$HOME/Library/Logs/apple-news-relay.log
+CLI_BIN_DIR=${CLI_BIN_DIR:-$HOME/.local/bin}
+CLI_BIN=$CLI_BIN_DIR/broadrelay
+
+install_cli() {
+  mkdir -p "$CLI_BIN_DIR"
+  cat >"$CLI_BIN" <<CLI
+#!/bin/sh
+# managed by apple-news-relay/launchd/install.sh
+PYTHONPATH="$PWD" exec "$PYTHON" -m apple_news_relay.broadrelay "\$@"
+CLI
+  chmod 755 "$CLI_BIN"
+}
+
+remove_cli() {
+  if [[ -f $CLI_BIN ]] && grep -q "managed by apple-news-relay/launchd/install.sh" "$CLI_BIN" 2>/dev/null; then
+    rm -f "$CLI_BIN"
+  fi
+}
 
 status() {
   launchctl print "$DOMAIN/$LABEL" | grep -E '^\s*(state|pid|last exit code|runs) =' || true
@@ -32,12 +50,17 @@ case ${1:-} in
   --persistent) shift ;;
   --restart)
     [[ -f $PLIST ]] || { echo "not installed: run $0 --persistent first" >&2; exit 1; }
+    install_cli
     launchctl kickstart -k "$DOMAIN/$LABEL"
     sleep 2
     status
     exit 0 ;;
   --status)
     status
+    exit 0 ;;
+  --cli)
+    install_cli
+    echo "installed $CLI_BIN"
     exit 0 ;;
   --undo)
     launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true
@@ -46,6 +69,7 @@ case ${1:-} in
       sleep 0.2
     done
     rm -f "$PLIST"
+    remove_cli
     echo "removed $LABEL"
     exit 0 ;;
   *)
@@ -88,7 +112,8 @@ $ARGS  </array>
 </plist>
 PLIST
 plutil -lint "$PLIST" >/dev/null
+install_cli
 launchctl bootstrap "$DOMAIN" "$PLIST"
 sleep 2
 status
-echo "installed $LABEL (log: $LOG; relaunch: $0 --restart)"
+echo "installed $LABEL (log: $LOG; cli: $CLI_BIN; relaunch: $0 --restart)"

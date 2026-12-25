@@ -24,6 +24,7 @@ Homepage = "https://github.com/VladislavEkimtcov/apple-news-relay"
 
 [project.scripts]
 apple-news-relay = "apple_news_relay.__main__:main"
+broadrelay = "apple_news_relay.broadrelay:main"
 
 [tool.setuptools]
 packages = ["apple_news_relay"]
