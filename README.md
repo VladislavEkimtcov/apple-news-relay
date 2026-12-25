@@ -102,6 +102,7 @@ All responses are JSON. Collections look like this:
 | `PUT` · `DELETE /v1/saved/{id}` | save a story in News, or take it out of Saved Stories |
 | `PUT` · `DELETE /v1/articles/{id}/reaction` | `{"reaction": "like"}` or `"dislike"`: Suggest More / Fewer Stories Like This, or neither |
 | `GET /v1/handoff` | the story being read in News on the Mac right now, for another screen to pick up |
+| `GET /v1/broadsheet` · `POST /sync` | status of automatic G80 Broadsheet card sync; force-refresh mounted card(s) now |
 | `GET /v1/search?q=` | full-text search over everything archived, with highlighted snippets |
 | `POST /v1/searches` `{"query": "…"}` | run the search in News itself, archiving what it finds |
 | `POST /v1/today/refresh?pages=8` | refresh Today in News and scroll it to load more |
@@ -181,6 +182,23 @@ the way a publisher shows a lede before its paywall.
 ./launchd/install.sh --status
 ./launchd/install.sh --undo
 ```
+
+While running, the relay also watches writable local `/Volumes/*` mounts (SD cards and USB sticks,
+skipping SMB/NFS) for a G80 Apps launcher card with Broadsheet installed
+(`g80apps/broadsheet/app.json` and its executable). It populates `<card>/Documents/broadsheet/news/`
+right away when such a card is detected, then refreshes it every hour (`--broadsheet-interval`,
+checking mounts every `--broadsheet-poll` seconds) in the background without popping a new News
+window or interrupting News when it is in front. Pass `--no-broadsheet-sync` to disable.
+
+To force a refresh from the terminal:
+
+```sh
+python3 -m apple_news_relay sync-broadsheet
+```
+
+`sync-broadsheet` asks the running daemon to refresh now and waits for the summary (pass
+`--no-refresh` to write the current archive without navigating News, `--volume PATH` to target one
+card, or `--standalone` if the daemon isn't running).
 
 If another relay already has the port (one started in a terminal, say), this one doesn't crash
 or restart over and over: it logs who has the port, waits, and takes over when that one stops.

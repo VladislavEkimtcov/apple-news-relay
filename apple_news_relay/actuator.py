@@ -830,8 +830,14 @@ class JobRunner:
         self.harvester.run_once()
         return predicate()
 
-    def _restore_focus(self, previous: Optional[str]):
+    def _restore_focus(self, previous: Optional[str], only_if_news_front: bool = False):
         if previous and previous != "com.apple.news":
+            if only_if_news_front:
+                try:
+                    if self.app.front_bundle() != "com.apple.news":
+                        return
+                except Exception:
+                    return
             try:
                 self.app.activate(previous)
             except ActuatorError:
@@ -894,18 +900,19 @@ class JobRunner:
         return row[0] if row else None
 
     def _run_refresh_today(self, job: Job) -> dict:
-        previous = self.app.frontmost()
+        previous = self.app.front_bundle()
         start = time.time()
         total_before = self.store.read().execute("SELECT COUNT(*) FROM articles").fetchone()[0]
         if not self.app.is_running():
             self.app.launch()
             self._sleep(4)
+        allow_new_window = bool(job.params.get("allow_new_window", True))
         try:
             self.app.show_today()
             window = True
         except ActuatorError as e:
             window = False
-            if "no window" in str(e):
+            if allow_new_window and "no window" in str(e):
                 # News's window is out of Accessibility's reach (on another Space, or full screen):
                 # open one here, so the feed can be scrolled and every section comes in.
                 try:
@@ -923,10 +930,18 @@ class JobRunner:
         self.app.check_for_new_stories()
         self._sleep(4)
         pages = int(job.params.get("pages", 8))
-        scrolled = self.app.scroll_feed(pages) if pages and window else 0
+        scrolled = 0
+        if pages and window:
+            try:
+                scrolled = self.app.scroll_feed(pages)
+            except ActuatorError as e:
+                if "no window" not in str(e):
+                    raise
+                window = False
+                log.info("refresh: News window disappeared before scroll: %s", e)
         self._sleep(3)
         self.harvester.run_once()
-        self._restore_focus(previous)
+        self._restore_focus(previous, only_if_news_front=True)
         total_after = self.store.read().execute("SELECT COUNT(*) FROM articles").fetchone()[0]
         return {"pages_scrolled": scrolled, "new_articles": total_after - total_before, "feed_reached": window,
                 "seconds": round(time.time() - start, 1)}

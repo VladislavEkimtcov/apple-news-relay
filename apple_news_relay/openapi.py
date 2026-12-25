@@ -98,6 +98,27 @@ OPERATIONS: Dict[str, Dict[str, dict]] = {
         {"type": "null"}, {"type": "object", "properties": {
             "article": _ref("Article"), "on_screen": {"type": "boolean", "description": "News is in front showing it now"},
             "since": {"type": "string", "format": "date-time"}, "seen_at": {"type": "string", "format": "date-time"}}}]}}})}}},
+    "/v1/broadsheet": {"get": {"responses": {"200": _json(_data({"type": "object"}))}}},
+    "/v1/broadsheet/sync": {"post": {
+        "parameters": [
+            {"name": "wait", "in": "query", "schema": {"type": "integer", "minimum": 0, "maximum": 300, "default": 0}},
+        ],
+        "requestBody": {"content": {"application/json": {"schema": {"type": "object", "properties": {
+            "volume": {"type": "string"},
+            "refresh_news": {"type": "boolean", "default": True},
+            "respect_front": {"type": "boolean", "default": False},
+            "allow_new_window": {"type": "boolean", "default": False},
+            "per_section": {"type": "integer", "minimum": 1, "maximum": 60},
+            "max_fetch": {"type": "integer", "minimum": 0, "maximum": 200},
+            "max_videos": {"type": "integer", "minimum": 0, "maximum": 20},
+            "video_seconds": {"type": "integer", "minimum": 10, "maximum": 600},
+            "min_free_mb": {"type": "integer", "minimum": 32, "maximum": 8192},
+        }}}}},
+        "responses": {"200": _json(_data({"type": "object"})),
+                      "202": {"description": "Sync accepted; poll /v1/broadsheet",
+                              "headers": {"Location": {"schema": {"type": "string"}}},
+                              "content": {"application/json": {"schema": _data({"type": "object"})}}},
+                      "400": PROBLEM, "404": PROBLEM, "503": PROBLEM}}},
     "/v1/history": {"get": {"parameters": [_param("limit"), _param("cursor")], "responses": {"200": _json(_page_of("Article"))}}},
     "/v1/search": {"get": {"parameters": [{"name": "q", "in": "query", "required": True, "schema": {"type": "string"}},
                                           _param("limit"), _param("cursor"), _param("ads"), _param("fields")],

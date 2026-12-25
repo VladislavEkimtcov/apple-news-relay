@@ -195,6 +195,18 @@ News. A story the relay itself opened in the last half hour (to fetch it for a c
 after a minute in front. Each change is also a `handoff.updated` event. Start the relay with `--no-handoff` to turn
 the watching off.
 
+## Broadsheet G80 card sync
+
+`GET /v1/broadsheet` reports whether automatic card sync is enabled, which G80 Apps launcher cards
+with Broadsheet installed are currently mounted, when each was last synced and next runs, and the
+active or last sync run.
+
+`POST /v1/broadsheet/sync` triggers a refresh immediately (`202 Accepted` with `Location: /v1/broadsheet`,
+or `200` when it finishes within `wait=` up to 300 s; `404` when no Broadsheet card is mounted; `503`
+when started with `--no-broadsheet-sync`). Optional JSON body or query fields: `volume`,
+`refresh_news` (default `true`), `respect_front` (default `false`), `allow_new_window` (default
+`false`), `per_section`, `max_fetch`, `max_videos`, `video_seconds`, `min_free_mb`.
+
 ## Events
 
 `GET /v1/events` is a [Server-Sent Events](https://html.spec.whatwg.org/multipage/server-sent-events.html)
@@ -207,7 +219,7 @@ data: {"count": 37, "ids": ["A…", …], "seq": 17, "at": "2026-11-23T07:01:12Z
 ```
 
 Events: `hello`, `front.updated`, `articles.added`, `article.body_captured`, `sections.updated`,
-`saved.updated`, `handoff.updated`, `job.updated`. A comment line every 15 s keeps proxies from
+`saved.updated`, `handoff.updated`, `broadsheet.updated`, `job.updated`. A comment line every 15 s keeps proxies from
 closing the connection.
 
 - `hello` comes first on every connection: `{"version", "front_version", "features"}`. A client

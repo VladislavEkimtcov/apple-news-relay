@@ -293,9 +293,10 @@ class RelayApp:
 
     def __init__(self, store: Store, harvester: Harvester, jobs: JobRunner, paths: Optional[NewsPaths] = None,
                  events: Optional[EventHub] = None, token: Optional[str] = None,
-                 allow: Sequence[str] = (), cors_origin: str = "*", handoff=None):
+                 allow: Sequence[str] = (), cors_origin: str = "*", handoff=None, broadsheet=None):
         self.store = store
         self.handoff = handoff
+        self.broadsheet = broadsheet
         self.harvester = harvester
         self.jobs = jobs
         self.paths = paths or NewsPaths()
@@ -409,6 +410,8 @@ class RelayApp:
         r("DELETE", "/v1/articles/{id}/reaction", self.story_action("clear_reaction"), "Take back a like or dislike")
         r("GET", "/v1/history", self.history, "Reading history")
         r("GET", "/v1/handoff", self.handoff_get, "The story being read in News on the Mac right now")
+        r("GET", "/v1/broadsheet", self.broadsheet_status, "Status of automatic G80 Broadsheet card sync")
+        r("POST", "/v1/broadsheet/sync", self.broadsheet_sync, "Force-refresh mounted G80 Broadsheet card(s)")
         r("GET", "/v1/search", self.search, "Full-text search of the archive")
         r("POST", "/v1/searches", self.search_remote, "Run a search in News")
         r("GET", "/v1/jobs", self.job_list, "Recent News jobs")
@@ -436,7 +439,7 @@ class RelayApp:
         return Response(200, spec(self.router.routes), cache="max-age=300")
 
     #: What this relay can do beyond 0.2 (clients check before using it).
-    FEATURES = ["front", "deep_sections", "partial_bodies", "interest", "events_hello"]
+    FEATURES = ["front", "deep_sections", "partial_bodies", "interest", "events_hello", "broadsheet_sync"]
 
     def index(self, req: Request) -> Response:
         return Response(200, {"name": "apple-news-relay", "version": __version__, "features": self.FEATURES,
@@ -444,7 +447,7 @@ class RelayApp:
             "status": "/v1/status", "stats": "/v1/stats", "front": "/v1/front", "articles": "/v1/articles",
             "sections": "/v1/sections",
             "channels": "/v1/channels", "topics": "/v1/topics", "saved": "/v1/saved", "history": "/v1/history",
-            "handoff": "/v1/handoff", "interest": "/v1/interest/{client}",
+            "handoff": "/v1/handoff", "broadsheet": "/v1/broadsheet", "interest": "/v1/interest/{client}",
             "search": "/v1/search", "jobs": "/v1/jobs", "events": "/v1/events", "openapi": "/openapi.json"}})
 
     def status(self, req: Request) -> Response:
@@ -890,6 +893,52 @@ class RelayApp:
             "since": Q.iso(current["since"]),
             "seen_at": Q.iso(current["seen_at"]),
         }, "meta": {"watching": True}})
+
+    def broadsheet_status(self, req: Request) -> Response:
+        if self.broadsheet is None:
+            return Response(200, {"data": {"enabled": False, "running": False, "volumes": [],
+                                           "active_run": None, "last_run": None}})
+        return Response(200, {"data": self.broadsheet.status()})
+
+    def broadsheet_sync(self, req: Request) -> Response:
+        if self.broadsheet is None:
+            raise ApiError(503, "Broadsheet sync disabled",
+                           "Restart the relay without --no-broadsheet-sync.", slug="broadsheet-disabled")
+        body = req.json()
+        volume = body.get("volume") or req.get("volume")
+        if volume is not None and not isinstance(volume, str):
+            raise bad_param("volume", "expected a path string")
+        if volume:
+            from .broadsheet_sync import is_broadsheet_card
+            if not is_broadsheet_card(volume):
+                raise not_found("broadsheet card", volume)
+        else:
+            if not self.broadsheet.status()["volumes"]:
+                raise ApiError(404, "Not found",
+                               "No G80 apps launcher card with Broadsheet installed is mounted.",
+                               slug="not-found")
+        opts: Dict[str, Any] = {
+            "refresh_news": body.get("refresh_news", req.bool("refresh_news", True)),
+            "respect_front": body.get("respect_front", req.bool("respect_front", False)),
+            "allow_new_window": body.get("allow_new_window", req.bool("allow_new_window", False)),
+        }
+        for key, lo, hi in (("per_section", 1, 60), ("max_fetch", 0, 200), ("max_videos", 0, 20),
+                            ("video_seconds", 10, 600), ("min_free_mb", 32, 8192)):
+            val = body.get(key)
+            if val is None and req.get(key) is not None:
+                val = req.int(key, lo, lo, hi)
+            if val is not None:
+                if not isinstance(val, int) or isinstance(val, bool) or not lo <= val <= hi:
+                    raise bad_param(key, "must be an integer between %d and %d" % (lo, hi))
+                opts[key] = val
+        wait = req.int("wait", 0, 0, 300)
+        run = self.broadsheet.trigger(trigger="manual", volume=volume, **opts)
+        if wait and not run.done.is_set():
+            run.done.wait(wait)
+        payload = {"data": run.to_dict(), "links": {"status": "/v1/broadsheet"}}
+        if not run.done.is_set():
+            return Response(202, payload, {"Location": "/v1/broadsheet", "Retry-After": "2"})
+        return Response(200, payload)
 
     def job_list(self, req: Request) -> Response:
         limit = req.int("limit", DEFAULT_LIMIT, 1, MAX_LIMIT)
